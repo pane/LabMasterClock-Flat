@@ -3,6 +3,7 @@
 #include "pps.h"
 #include "sqw.h"
 #include "logbuf.h"
+#include "tick.h"
 
 static DiscMode g_mode = DiscMode::AUTO;
 static DiscSource g_active = DiscSource::None;
@@ -10,6 +11,9 @@ static uint32_t last_pps_ms = 0;
 static uint32_t last_sqw_ms = 0;
 static const uint32_t PPS_TIMEOUT_MS = 2000; // consider PPS lost after 2s
 static const uint32_t SQW_TIMEOUT_MS = 2000;
+
+DiscMode modemgr_get_mode() { return g_mode; }
+DiscSource modemgr_get_active() { return g_active; }  // NEW
 
 void modemgr_init() {
   g_mode = DiscMode::AUTO;
@@ -23,9 +27,6 @@ void modemgr_set_mode(DiscMode m) {
     m==DiscMode::AUTO?"AUTO":m==DiscMode::FORCE_PPS?"PPS":m==DiscMode::FORCE_SQW?"SQW":"FREE");
 }
 
-DiscMode modemgr_get_mode() { return g_mode; }
-
-DiscSource modemgr_get_active() { return g_active; }  // NEW
 
 static void set_active(DiscSource s) {
   if (g_active != s) {
@@ -48,7 +49,10 @@ void modemgr_poll() {
     last_pps_ms = millis();
     if (g_mode==DiscMode::FORCE_PPS || g_mode==DiscMode::AUTO) {
       set_active(DiscSource::PPS);
-      timecore_tick_on_edge(DiscSource::PPS, t_us);
+      timecore_tick_on_edge(DiscSource::PPS, t_us);          
+      tick_signal(t_us);  // schedule LED pulse and exact-tick one-liner
+      // Optionally: also trigger PPS output here if you prefer strict sync:
+      // ppsout::onTick();
       logbuf::pushf("[PPS] seq=%lu t_us=%lu\r\n",
         (unsigned long)seq, (unsigned long)t_us);
       return; // 1Hz; no need to also process SQW same loop
@@ -69,6 +73,8 @@ void modemgr_poll() {
       if (g_mode==DiscMode::FORCE_SQW || !pps_ok) {
         set_active(DiscSource::SQW);
         timecore_tick_on_edge(DiscSource::SQW, t_us);
+        tick_signal(t_us);              // LED pulse + exact-tick one-liner on SQW tick too
+        // Optionally: ppsout::onTick();
         logbuf::pushf("[SQW] seq=%lu t_us=%lu\r\n",
           (unsigned long)seq, (unsigned long)t_us);
         return;

@@ -8,3 +8,4 @@ namespace cmd {
   void begin();
   void poll(); // read from Serial, parse lines
 }
+

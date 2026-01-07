@@ -11,8 +11,10 @@
 #include "display_max7219.h"
 #include "cmd.h"
 #include "nmea.h"
+#include "tick.h"
+#include "lmc_state.h"
 
-static FracMode g_frac = FracMode::TENTHS;
+//static FracMode g_frac = FracMode::TENTHS;
 
 static void printRtc(const RtcTime& t) {
   logbuf::pushf("[RTC] %04u-%02u-%02u %02u:%02u:%02u\r\n",
@@ -31,15 +33,12 @@ static void serial_now_prefix() {
 }
 
 
-
 void setup() {
   pinMode(LED_BUILTIN, OUTPUT);
   Serial.begin(115200);
   Serial.ignoreFlowControl(true);
-
   delay(5000);
   Serial.println("PB01 printstamp");
-
   unsigned long t0 = millis();
   while (!Serial && (millis() - t0) < 1500) {}
 
@@ -49,30 +48,28 @@ void setup() {
   // GPS UART on Serial1 (UART0) at GPIO1 (RX), GPIO0 (TX)
   Serial1.setRX(1);
   Serial1.setTX(0);
-  Serial1.begin(9600); // typical NEO-6M
-  // optional: enlarge FIFO if bursts worry you
-  Serial1.setFIFOSize(128);
-  Serial1.begin(9600);  // NEO-6M defaul
-    
+  Serial1.setFIFOSize(128);      // enlarge FIFO for NMEA bursts
+  Serial1.begin(9600);           // NEO-6M default
 
-  // DS3231
-   Wire.setSDA(4); Wire.setSCL(5); Wire.begin();    // i2c0 pins must be set before begin() 
-   ds3231::begin();
+  // I2C DS3231
+  Wire.setSDA(4); Wire.setSCL(5); Wire.begin();    // i2c0 pins must be set before begin() 
+  ds3231::begin();
+  // --- Initialize time core and mode manager BEFORE seeding from RTC ---
+  timecore_init();
+  modemgr_init();
+
 
   RtcTime rt;
-  
   if (ds3231::read(rt)) {
     printRtc(rt);
-    // Optional: seed epoch from RTC on boot
     uint64_t unixs;
     if (ds3231::toUnix(rt, unixs)) {
-      timecore_set_epoch(unixs, true); // rebase: adopt RTC time initially
+      timecore_set_epoch(unixs, true); // rebase from RTC
       logbuf::push("[TIME] Epoch set from RTC\n");
     }
   } else {
     logbuf::push("[RTC] read failed\n");
   }
-
   // Enable 1Hz SQW for fallback timing
   ds3231::setSqw(ds3231::SqwRate::Hz1);     //INTCN=0, RS=00 → 1 Hz on INT/SQW 
 
@@ -80,70 +77,65 @@ void setup() {
   pps_gps_init();
   sqw_rtc_init();
 
-  // Time core + mode mgr
-  timecore_init();
-  modemgr_init();
-
   // PPS output
   ppsout::begin();
 
   // Display
-  //SPI.setSCK(PIN_LED_SCK);    // (18);
-  //SPI.setTX(PIN_LED_MOSI);    // (19);
-  // SPI.begin();  // must be valid pin pair for SPI0, else panic/restart [1
-  // all done below
   maxdisp::begin();
   maxdisp::setBrightness(4);
 
   // Commands
   cmd::begin();
+    
+  // LED tick: 150 ms pulse on master
+  tick_init(150);  // 150 ms pulse
+
 }
+
 
 void loop() {
   // Flush logs
   logbuf::flushSerial(Serial);
-  
- 
-// --- NMEA read (lightweight) ---
-static char nbuf[128];
-static size_t ni = 0;
-// Age of last successful GPS time parse
-static uint32_t last_nmea_ms = 0;
 
-while (Serial1.available()) {
-  char c = (char)Serial1.read();
+  tick_poll();     // updates LED and prints exact-tick status safely
+   
+  // --- NMEA read (lightweight) ---
+  static char nbuf[128];
+  static size_t ni = 0;
+    while (Serial1.available()) {
+    char c = (char)Serial1.read();
 
-  if (c == '\n' || ni >= sizeof(nbuf)-1) {
-    nbuf[ni] = 0; ni = 0;
-    if (nbuf[0] == '$') {
-      // Echo only the sentences we parse
-      if (startsWith(nbuf, "$GPRMC") || startsWith(nbuf, "$GNRMC") ||
-          startsWith(nbuf, "$GPZDA") || startsWith(nbuf, "$GNZDA")) {
-
-        serial_now_prefix();
-        Serial.print("[NMEA] "); Serial.println(nbuf);
-
-        uint64_t unixs;
-        if (nmea_to_unix(nbuf, unixs)) {
-          timecore_set_epoch(unixs, false);  // slew or rebase inside core
-          logbuf::pushf("[GPS] epoch set to %llu\r\n", (unsigned long long)unixs);
-
+    if (c == '\n' || ni >= sizeof(nbuf)-1) {
+      nbuf[ni] = 0; ni = 0;
+      if (nbuf[0] == '$') {
+        // Echo only the sentences we parse
+        if (startsWith(nbuf, "$GPRMC") || startsWith(nbuf, "$GNRMC") ||
+            startsWith(nbuf, "$GPZDA") || startsWith(nbuf, "$GNZDA")) {
+       
           serial_now_prefix();
-          Serial.print("[GPS] epoch applied: ");
-          Serial.println((unsigned long long)unixs);
+          Serial.print("[NMEA] "); Serial.println(nbuf);
 
-          last_nmea_ms = millis();  // <-- update age marker on success
+          uint64_t unixs;
+          if (nmea_to_unix(nbuf, unixs)) {
+            // Age of last successful GPS time parse
+            last_nmea_ms = millis();  // <-- update age marker on success
+            timecore_set_epoch(unixs, false);  // slew or rebase inside core
+            logbuf::pushf("[GPS] epoch set to %llu\r\n", (unsigned long long)unixs);
 
-          // Force a full display redraw after any epoch change
-          maxdisp::force_full_refresh();  // helper we add below
+            serial_now_prefix();
+            Serial.print("[GPS] epoch applied: ");
+            Serial.println((unsigned long long)unixs);
+
+            
+            // Force a full display redraw after any epoch change
+            maxdisp::force_full_refresh();  // helper we add below
+          }
         }
-      }
+      }    
+    } else if (c >= ' ' && c <= '~') {
+      nbuf[ni++] = c;
     }
-  } else if (c >= ' ' && c <= '~') {
-    nbuf[ni++] = c;
   }
-}
-
 
   // Mode manager handles edges and advances master time
   modemgr_poll();
@@ -157,8 +149,7 @@ while (Serial1.available()) {
   if (dtsample.sec != last_sec_shown) {
     // A new second boundary just occurred
     last_sec_shown = dtsample.sec;
-    ppsout::onTick();
-    digitalWrite(LED_BUILTIN, !digitalRead(LED_BUILTIN)); // heartbeat tied to seconds
+    ppsout::onTick();  // keep PPS output here (or move to mode_mgr tick path)
   }
 
   // Update PPS output pulse
@@ -174,9 +165,9 @@ while (Serial1.available()) {
   }
 
 
-static uint32_t last_status = 0;
-if (millis() - last_status >= 1000) {
-  last_status = millis();
+  static uint32_t last_status = 0;
+  if (millis() - last_status >= 1000) {
+    last_status = millis();
 
   // time
   DisplayTime dt;
@@ -195,7 +186,6 @@ if (millis() - last_status >= 1000) {
   bool slewing = timecore_is_slewing();
 
   // LAST NMEA age (seconds since last valid parse)
-  static uint32_t last_nmea_ms = 0;  // updated in NMEA block below
   int age = (last_nmea_ms==0) ? -1 : (int)((millis() - last_nmea_ms)/1000);
 
   Serial.print("[T "); Serial.print(tbuf); Serial.print("] ");
@@ -203,7 +193,7 @@ if (millis() - last_status >= 1000) {
   Serial.print(" slewing="); Serial.print(slewing ? 1 : 0);
   Serial.print(" nmea_age="); Serial.println(age); // -1 => none yet
   
-}
+  }
 
   // Background tasks
   timecore_background();
