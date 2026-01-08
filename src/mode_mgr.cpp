@@ -50,7 +50,7 @@ void modemgr_poll() {
     if (g_mode==DiscMode::FORCE_PPS || g_mode==DiscMode::AUTO) {
       set_active(DiscSource::PPS);
       timecore_tick_on_edge(DiscSource::PPS, t_us);          
-      tick_signal(t_us);  // schedule LED pulse and exact-tick one-liner
+      tick_signal(t_us);  // // LED 150 ms pulse @ our authoritative tick
       // Optionally: also trigger PPS output here if you prefer strict sync:
       // ppsout::onTick();
       logbuf::pushf("[PPS] seq=%lu t_us=%lu\r\n",
@@ -73,7 +73,7 @@ void modemgr_poll() {
       if (g_mode==DiscMode::FORCE_SQW || !pps_ok) {
         set_active(DiscSource::SQW);
         timecore_tick_on_edge(DiscSource::SQW, t_us);
-        tick_signal(t_us);              // LED pulse + exact-tick one-liner on SQW tick too
+        tick_signal(t_us);       // LED pulse @ RTC SQW tick when PPS is absent
         // Optionally: ppsout::onTick();
         logbuf::pushf("[SQW] seq=%lu t_us=%lu\r\n",
           (unsigned long)seq, (unsigned long)t_us);

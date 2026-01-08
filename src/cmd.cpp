@@ -4,7 +4,7 @@
 #include "time_core.h"
 #include "display_max7219.h"
 #include "rtc_ds3231.h"
-#include "lmc_state.h"  // gives access to last_nmea_ms and g_frac
+#include "lmc_state.h"  // last_nmea_ms and g_frac
 
 static char cbuf[128];
 static size_t ci = 0;
@@ -42,10 +42,9 @@ void cmd::poll() {
     char c = (char)Serial.read();
     if (c == '\n' || c == '\r' || ci >= sizeof(cbuf)-1) {
       cbuf[ci] = 0; ci = 0;
-
       // Parse a line
       if (strlen(cbuf) == 0) return;
-      Serial.println();  // before any output
+      Serial.println();  // --- blank line BEFORE any command output ---
       if (!strncmp(cbuf, "status", 6)) {
         print_status();
       } else if (!strncmp(cbuf, "help", 4) || !strncmp(cbuf, "?", 1)) {
@@ -63,8 +62,7 @@ void cmd::poll() {
         else Serial.println("err: bright 0..15");
       } else if (!strncmp(cbuf, "frac ", 5)) {
         int f = atoi(cbuf+5);
-        //extern FracMode g_frac;  // if you keep a global
-        if (f == 10) ::g_frac = FracMode::TENTHS;
+        if (f == 10) ::g_frac = FracMode::TENTHS;      // force global namespace
         else if (f == 100) ::g_frac = FracMode::HUNDREDTHS;
         else Serial.println("err: frac 10|100");
       } else if (!strncmp(cbuf, "rtc read", 8)) {
@@ -84,7 +82,7 @@ void cmd::poll() {
       } else {
         Serial.println("err: unknown; try 'help'");
       }
-      Serial.println();  // after any output
+      Serial.println();  // --- blank line AFTER any command output ---
     } else {
       // collect printable
       if (c >= ' ' && c <= '~') cbuf[ci++] = c;

@@ -12,9 +12,7 @@
 #include "cmd.h"
 #include "nmea.h"
 #include "tick.h"
-#include "lmc_state.h"
-
-//static FracMode g_frac = FracMode::TENTHS;
+#include "lmc_state.h" // global g_frac, last_nmea_ms
 
 static void printRtc(const RtcTime& t) {
   logbuf::pushf("[RTC] %04u-%02u-%02u %02u:%02u:%02u\r\n",
@@ -38,7 +36,7 @@ void setup() {
   Serial.begin(115200);
   Serial.ignoreFlowControl(true);
   delay(5000);
-  Serial.println("PB01 printstamp");
+  Serial.println("This is the Lab Master Clock");
   unsigned long t0 = millis();
   while (!Serial && (millis() - t0) < 1500) {}
 
@@ -64,7 +62,7 @@ void setup() {
     printRtc(rt);
     uint64_t unixs;
     if (ds3231::toUnix(rt, unixs)) {
-      timecore_set_epoch(unixs, true); // rebase from RTC
+      timecore_set_epoch(unixs, true); // rebase adopts RTC time now
       logbuf::push("[TIME] Epoch set from RTC\n");
     }
   } else {
@@ -88,7 +86,7 @@ void setup() {
   cmd::begin();
     
   // LED tick: 150 ms pulse on master
-  tick_init(150);  // 150 ms pulse
+  tick_init(150);  
 
 }
 
@@ -149,7 +147,7 @@ void loop() {
   if (dtsample.sec != last_sec_shown) {
     // A new second boundary just occurred
     last_sec_shown = dtsample.sec;
-    ppsout::onTick();  // keep PPS output here (or move to mode_mgr tick path)
+    ppsout::onTick(); 
   }
 
   // Update PPS output pulse
@@ -187,7 +185,6 @@ void loop() {
 
   // LAST NMEA age (seconds since last valid parse)
   int age = (last_nmea_ms==0) ? -1 : (int)((millis() - last_nmea_ms)/1000);
-
   Serial.print("[T "); Serial.print(tbuf); Serial.print("] ");
   Serial.print("src="); Serial.print(sname);
   Serial.print(" slewing="); Serial.print(slewing ? 1 : 0);
