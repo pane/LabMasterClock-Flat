@@ -3,7 +3,7 @@
 #include "tick.h"
 #include "time_core.h"
 #include "mode_mgr.h"
-#include "lmc_state.h"  // gives access to last_nmea_ms and g_frac
+#include "lmc_state.h"  
 
 // Internal state
 static volatile bool      g_led_on    = false;
