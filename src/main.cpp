@@ -38,7 +38,7 @@ void setup() {
   Serial.begin(115200);
   Serial.ignoreFlowControl(true);
   delay(5000);
-  Serial.println("PB01 printstamp");
+  Serial.println("This is the Lab Master Clock");
   unsigned long t0 = millis();
   while (!Serial && (millis() - t0) < 1500) {}
 
