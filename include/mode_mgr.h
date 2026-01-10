@@ -3,6 +3,13 @@
 #include <Arduino.h>
 #include "time_core.h"
 
+
+enum class Source {
+  PPS,      // or Pps
+  SQW,      // or Sqw
+  FREE      // or FreeRun / Free / None ...
+};
+
 enum class DiscMode : uint8_t { AUTO, FORCE_PPS, FORCE_SQW, FORCE_FREE };
 
 void modemgr_init();

@@ -8,11 +8,18 @@
 #include "time_core.h"
 #include "mode_mgr.h"
 #include "pps_out_pio.h"
+// #include "display_status_dp7.h"
 #include "display_max7219.h"
 #include "cmd.h"
 #include "nmea.h"
 #include "tick.h"
 #include "lmc_state.h" // global g_frac, last_nmea_ms
+#include "cli.h"
+#include "ui_button.h"
+#include "rtc_tools.h"
+#include "nmea_ctrl.h"
+#include "dut_pps.h"
+#include "ui_menu.h"
 
 static void printRtc(const RtcTime& t) {
   logbuf::pushf("[RTC] %04u-%02u-%02u %02u:%02u:%02u\r\n",
@@ -36,7 +43,8 @@ void setup() {
   Serial.begin(115200);
   Serial.ignoreFlowControl(true);
   delay(5000);
-  Serial.println("This is the Lab Master Clock");
+  Serial.println("This is the Lab Master Clock v13");
+  cli_begin();
   unsigned long t0 = millis();
   while (!Serial && (millis() - t0) < 1500) {}
 
@@ -55,7 +63,6 @@ void setup() {
   // --- Initialize time core and mode manager BEFORE seeding from RTC ---
   timecore_init();
   modemgr_init();
-
 
   RtcTime rt;
   if (ds3231::read(rt)) {
@@ -78,9 +85,11 @@ void setup() {
   // PPS output
   ppsout::begin();
 
-  // Display
+  // Display +disp mode
   maxdisp::begin();
   maxdisp::setBrightness(4);
+  g_frac = FracMode::HUNDREDTHS;
+  maxdisp::force_full_refresh();
 
   // Commands
   cmd::begin();
@@ -90,13 +99,38 @@ void setup() {
 
 }
 
+static uint32_t s_last_ui_ms=0, s_last_status_ms=0;
 
 void loop() {
+  cli_task();    // serial commands
+
+  // --- TEMP: log BOOTSEL edges for debugging ---
+  static bool bootsel_prev = false;
+  bool bootsel_now = BOOTSEL;          // Philhower helper
+  if (bootsel_now != bootsel_prev) {
+    Serial.println();
+    Serial.printf("[BTN] BOOTSEL %s at %lu ms\n\n",
+                  bootsel_now ? "DOWN" : "UP", (unsigned long)millis());
+    bootsel_prev = bootsel_now;
+  }
+
+  // UI button (BOOTSEL) every ~20 ms
+  uint32_t now = millis();
+  if (now - s_last_ui_ms >= 20) {
+    s_last_ui_ms = now;
+    ui_task_20ms();   // <-- centralizes short/long/double-long logic
+  }
+  // Print a status line each second (or driven by tick)
+  if (now - s_last_status_ms >= 1000) {
+    s_last_status_ms = now;
+    cli_print_status_line();
+  }
+
   // Flush logs
   logbuf::flushSerial(Serial);
 
   tick_poll();     // updates LED and prints exact-tick status safely
-   
+  
   // --- NMEA read (lightweight) ---
   static char nbuf[128];
   static size_t ni = 0;
@@ -158,10 +192,14 @@ void loop() {
   if (millis() - last_disp >= (g_frac==FracMode::TENTHS ? 100 : 50)) {
     last_disp = millis();
     DisplayTime dt;
-    timecore_get_display_time(dt, g_frac);
+    timecore_get_display_time(dt, g_frac); 
     maxdisp::showTime(dt, g_frac, timecore_is_slewing());
-  }
 
+    DiscSource srcActive = modemgr_get_active();
+    bool edge_driven = (srcActive != DiscSource::Free);
+    bool slewing = timecore_is_slewing();
+    // display_status_dp7::apply(edge_driven, slewing); changed for new dot policy
+   }
 
   static uint32_t last_status = 0;
   if (millis() - last_status >= 1000) {

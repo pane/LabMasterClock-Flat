@@ -1,19 +1,18 @@
-
-// display_max7219.cpp
 #include "display_max7219.h"
 #include <SPI.h>
+#include "mode_mgr.h"  // <-- NEW: we query active source here
 
 namespace {
   SPIClass& DSP_SPI = SPI;
 
   inline void wr(uint8_t addr, uint8_t data) {
-    // One 16-bit write per MAX7219 register: CS low, shift, CS high
     digitalWrite(PIN_LED_CS, LOW);
     DSP_SPI.transfer(addr);
     DSP_SPI.transfer(data);
     digitalWrite(PIN_LED_CS, HIGH);
   }
 
+  // 7-seg encode (no-decode mode). If v is invalid, return 0 (blank segments).
   uint8_t segEncode(uint8_t v, bool dp=false) {
     static const uint8_t lut[10] = {
       0b01111110, // 0
@@ -26,26 +25,33 @@ namespace {
       0b01110000, // 7
       0b01111111, // 8
       0b01111011  // 9
+      // DP bit is added separately
     };
-    uint8_t s = (v < 10) ? lut[v] : 0;
-    if (dp) s |= 0x80; // decimal point bit
+    uint8_t s = (v < 10) ? lut[v] : 0;  // blank when v >= 10
+    if (dp) s |= 0x80;                  // add decimal point
     return s;
   }
 
   // Delta buffer to avoid rewriting unchanged digits
   static uint8_t prev_[8];
-  static bool prev_init_ = false;
+  static bool    prev_init_ = false;
 
   inline void print8_delta(const uint8_t d[8]) {
     for (uint8_t i=0; i<8; ++i) {
       if (!prev_init_ || prev_[i] != d[i]) {
-        wr(i+1, d[i]);      // MAX7219 digits 1..8 (1=rightmost)
+        wr(i+1, d[i]); // MAX7219 digits 1..8 (1=rightmost)
         prev_[i] = d[i];
       }
     }
     prev_init_ = true;
   }
+
+  // Blink helpers
+  inline bool blink_1hz() { return ((millis() / DISP_STATUS_BLINK_MS) & 1) == 1; } // default 500 ms
+  inline bool blink_4hz() { return ((millis() / DISP_SLEW_BLINK_MS)   & 1) == 1; } // default 125 ms
 }
+
+// unchanged: setBrightness(), force_full_refresh(), begin() ...
 
 void maxdisp::setBrightness(uint8_t lvl) {
   if (lvl > 15) lvl = 15;
@@ -91,35 +97,63 @@ void maxdisp::begin() {
 
 // Show HHMMSS.f (tenths) or HHMMSS.ff (hundredths)
 void maxdisp::showTime(const DisplayTime& dt, FracMode mode, bool slewing) {
+  // --- time fields ---
   uint64_t sec = dt.sec;
-  uint8_t s = sec % 60;
-  uint8_t m = (sec / 60) % 60;
-  uint8_t h = (sec / 3600) % 100;
+  uint8_t S = sec % 60;
+  uint8_t M = (sec / 60) % 60;
+  uint8_t H = (sec / 3600) % 100;
 
-  uint8_t f1=0, f2=0;
+  // fractions: tenths/hundredths
+  uint8_t f10 = 0, f01 = 0;
   if (mode == FracMode::TENTHS) {
-    f1 = dt.frac % 10;
-  } else {
-    f1 = (dt.frac / 10) % 10;
-    f2 = dt.frac % 10;
+    f10 = dt.frac % 10;   // tenths
+    f01 = 10;             // invalid => blank, but DP can still be lit
+  } else { // HUNDREDTHS
+    f10 = (dt.frac / 10) % 10;
+    f01 = dt.frac % 10;
   }
 
-  uint8_t d[8] = {0};
-  if (mode == FracMode::TENTHS) {
-    d[0] = segEncode(f1, slewing); // rightmost DP = slewing indicator
-    d[1] = 0x0F;
-  } else {
-    d[0] = segEncode(f2, slewing);
-    d[1] = segEncode(f1, false);
-  }
-  d[2] = segEncode(s % 10, false);
-  d[3] = segEncode(s / 10, true);  // separator
-  d[4] = segEncode(m % 10, false);
-  d[5] = segEncode(m / 10, true);  // separator
-  d[6] = segEncode(h % 10, false);
-  d[7] = segEncode(h / 10, false);
+  // --- source-driven dot policy ---
+  DiscSource active = modemgr_get_active();
+  bool gps_fixed = (active == DiscSource::PPS);
+  bool rtc_fixed = (active == DiscSource::SQW);
+  bool free_run  = (active == DiscSource::Free || active == DiscSource::None);
 
+  // Hours dot (H01, d[6]) => GPS status
+  bool dp_h = gps_fixed ? true : blink_1hz();
+
+  // Minutes dot (M01, d[4]) => RTC status, but in FREE-run both H&M blink
+  bool dp_m = rtc_fixed ? true : blink_1hz();
+  if (free_run) { dp_h = blink_1hz(); dp_m = blink_1hz(); }
+
+  // Seconds dot (S01, d[2]) => always ON (separator to fractions)
+  bool dp_s = true;
+
+  // Fraction rightmost dot (d[0]) => slewing fast blink (optional)
+  bool dp_f = slewing ? blink_4hz() : false;
+
+  // --- assemble digits (d[0]=rightmost ... d[7]=leftmost) ---
+  uint8_t d[8];
+
+  // Fractions (two rightmost). d[0] carries slewing DP.
+  d[0] = segEncode(f01, dp_f);
+  d[1] = segEncode(f10, false);
+
+  // Seconds (S10, S01). S01 carries SS.ff separator (always ON).
+  d[2] = segEncode(S % 10, dp_s);
+  d[3] = segEncode(S / 10, false);
+
+  // Minutes (M10, M01). M01 carries MM.SS separator (RTC status).
+  d[4] = segEncode(M % 10, dp_m);
+  d[5] = segEncode(M / 10, false);
+
+  // Hours (H10, H01). H01 carries HH.MM separator (GPS status).
+  d[6] = segEncode(H % 10, dp_h);
+  d[7] = segEncode(H / 10, false);   // leftmost DP unused (OFF)
+
+  // --- push to the display ---
   DSP_SPI.beginTransaction(SPISettings(5'000'000, MSBFIRST, SPI_MODE0));
   print8_delta(d);
   DSP_SPI.endTransaction();
 }
+
