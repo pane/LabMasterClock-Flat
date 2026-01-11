@@ -1,6 +1,6 @@
 #include "display_max7219.h"
 #include <SPI.h>
-#include "mode_mgr.h"  // <-- NEW: we query active source here
+#include "mode_mgr.h"  
 
 namespace {
   SPIClass& DSP_SPI = SPI;
@@ -94,14 +94,15 @@ void maxdisp::begin() {
   DSP_SPI.endTransaction();
 }
 
-
 // Show HHMMSS.f (tenths) or HHMMSS.ff (hundredths)
 void maxdisp::showTime(const DisplayTime& dt, FracMode mode, bool slewing) {
   // --- time fields ---
   uint64_t sec = dt.sec;
   uint8_t S = sec % 60;
   uint8_t M = (sec / 60) % 60;
-  uint8_t H = (sec / 3600) % 100;
+  // uint8_t H = (sec / 3600) % 100;  // decimal hours if needed
+  // Hours within a day; DisplayTime::sec is expected to be seconds-of-day (UTC).
+  uint8_t H = (sec / 3600) % 24;
 
   // fractions: tenths/hundredths
   uint8_t f10 = 0, f01 = 0;
