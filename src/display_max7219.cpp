@@ -156,5 +156,15 @@ void maxdisp::showTime(const DisplayTime& dt, FracMode mode, bool slewing) {
   DSP_SPI.beginTransaction(SPISettings(5'000'000, MSBFIRST, SPI_MODE0));
   print8_delta(d);
   DSP_SPI.endTransaction();
+
+  // --- one-shot DIAG print (just once after boot) ---
+  static bool diag_printed = false;
+  if (!diag_printed) {
+      printf("[TIME SRC] HH=%02u MM=%02u SS=%02u ff=%02u\n", H, M, S, dt.frac);
+      printf("[LED BUF]  D7=%02X D6=%02X D5=%02X D4=%02X D3=%02X D2=%02X D1=%02X D0=%02X\n",
+              d[7], d[6], d[5], d[4], d[3], d[2], d[1], d[0]);
+      diag_printed = true;
+  }
+
 }
 
