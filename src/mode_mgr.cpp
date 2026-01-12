@@ -5,12 +5,19 @@
 #include "logbuf.h"
 #include "tick.h"
 
+// Configurable timeouts; preferred values: PPS=3000ms, SQW=2000ms
+#ifndef PPS_TIMEOUT_MS
+#define PPS_TIMEOUT_MS 3000
+#endif
+#ifndef SQW_TIMEOUT_MS
+#define SQW_TIMEOUT_MS 2000
+#endif
+
 static DiscMode g_mode = DiscMode::AUTO;
 static DiscSource g_active = DiscSource::None;
 static uint32_t last_pps_ms = 0;
 static uint32_t last_sqw_ms = 0;
-static const uint32_t PPS_TIMEOUT_MS = 2000; // consider PPS lost after 2s
-static const uint32_t SQW_TIMEOUT_MS = 2000;
+
 
 DiscMode modemgr_get_mode() { return g_mode; }
 DiscSource modemgr_get_active() { return g_active; }  // NEW
