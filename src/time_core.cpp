@@ -1,6 +1,7 @@
-
 #include "time_core.h"
 #include "logbuf.h"
+#include "mode_mgr.h"   // modemgr_get_active()
+#include "nmea_ctrl.h"  // nmea_ctrl::age(), utc_ok()
 
 MasterTime g_mt;
 SlewCfg    g_slew;
@@ -8,6 +9,9 @@ SlewCfg    g_slew;
 static int32_t g_accum_us = 0;       // total microseconds to apply (signed)
 static uint32_t g_last_edge_us = 0;  // micros() at last discipline edge
 static bool g_have_edge = false;
+static DiscSource g_last_src = DiscSource::None;
+static uint32_t   g_last_pps_ms = 0;
+static uint32_t   g_last_sqw_ms = 0;
 
 static int32_t clamp_i32(int32_t v, int32_t lo, int32_t hi) {
   if (v < lo) return lo;
@@ -62,11 +66,37 @@ void timecore_add_phase_error(int32_t phi_us) {
 
 bool timecore_is_slewing() { return g_accum_us != 0; }
 int32_t timecore_get_accum_us() { return g_accum_us; }
+bool timecore_gps_time_seen() {
+  int age_s = nmea_ctrl::age();           // -1 if unknown
+  return (age_s >= 0 && age_s < 120);     // threshold tunable later
+}
+bool timecore_gps_utc_known() {
+  return nmea_ctrl::utc_ok();
+}
+ bool timecore_gps_pps_locked() {
+#ifndef PPS_TIMEOUT_MS
+#define PPS_TIMEOUT_MS 3000
+#endif
+  return (millis() - g_last_pps_ms) < PPS_TIMEOUT_MS;
+}
+bool timecore_rtc_sqw_active() {
+#ifndef SQW_TIMEOUT_MS
+#define SQW_TIMEOUT_MS 2000
+#endif
+  return (modemgr_get_active() == DiscSource::SQW) &&
+         ((millis() - g_last_sqw_ms) < SQW_TIMEOUT_MS);
+}
+bool timecore_freerun_active() {
+  return (modemgr_get_active() == DiscSource::Free);
+}
 
-void timecore_tick_on_edge(DiscSource /*src*/, uint32_t edge_us) {
+
+void timecore_tick_on_edge(DiscSource src, uint32_t edge_us) {
+  g_last_src = src;
+  if (src == DiscSource::PPS) g_last_pps_ms = millis();
+  if (src == DiscSource::SQW) g_last_sqw_ms = millis();
   g_have_edge = true;
   g_last_edge_us = edge_us;
-
   // 1) Advance second boundary
   g_mt.sec++;
 

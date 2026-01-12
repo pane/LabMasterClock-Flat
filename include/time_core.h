@@ -35,3 +35,10 @@ void timecore_get_display_time(DisplayTime& dt, FracMode mode);
 // For status
 int32_t timecore_get_accum_us(); // remaining accumulator
 bool    timecore_is_slewing();
+// --- New status getters used by display & serial ---
+bool timecore_gps_time_seen();    // recent valid NMEA time
+bool timecore_gps_utc_known();    // GPS->UTC parameters confirmed
+bool timecore_gps_pps_locked();   // PPS edges within timeout
+bool timecore_rtc_sqw_active();   // currently disciplined by SQW
+bool timecore_freerun_active();   // currently free running
+
