@@ -1,6 +1,7 @@
 #include "display_max7219.h"
 #include <SPI.h>
 #include "mode_mgr.h"  
+#include "time_core.h"   // NEW: status getters
 
 namespace {
   SPIClass& DSP_SPI = SPI;
@@ -55,7 +56,7 @@ namespace {
 
 void maxdisp::setBrightness(uint8_t lvl) {
   if (lvl > 15) lvl = 15;
-  DSP_SPI.beginTransaction(SPISettings(5'000'000, MSBFIRST, SPI_MODE0));
+  DSP_SPI.beginTransaction(SPISettings(10'000'000, MSBFIRST, SPI_MODE0)); //  10 MHz
   wr(0x0A, lvl);
   DSP_SPI.endTransaction();
 }
@@ -76,7 +77,7 @@ void maxdisp::begin() {
   DSP_SPI.begin();
 
   // Initialize chip at 5 MHz, Mode 0 (MAX7219 spec allows ~10 MHz)
-  DSP_SPI.beginTransaction(SPISettings(5'000'000, MSBFIRST, SPI_MODE0));
+  DSP_SPI.beginTransaction(SPISettings(10'000'000, MSBFIRST, SPI_MODE0));   // 10 MHz
 
   wr(0x0C, 0x01); // SHUTDOWN    = normal
   wr(0x0F, 0x00); // DISPLAYTEST = off
@@ -114,30 +115,25 @@ void maxdisp::showTime(const DisplayTime& dt, FracMode mode, bool slewing) {
     f01 = dt.frac % 10;
   }
 
-  // --- source-driven dot policy ---
-  DiscSource active = modemgr_get_active();
-  bool gps_fixed = (active == DiscSource::PPS);
-  bool rtc_fixed = (active == DiscSource::SQW);
-  bool free_run  = (active == DiscSource::Free || active == DiscSource::None);
-
-  // Hours dot (H01, d[6]) => GPS status
-  bool dp_h = gps_fixed ? true : blink_1hz();
-
-  // Minutes dot (M01, d[4]) => RTC status, but in FREE-run both H&M blink
-  bool dp_m = rtc_fixed ? true : blink_1hz();
-  if (free_run) { dp_h = blink_1hz(); dp_m = blink_1hz(); }
-
-  // Seconds dot (S01, d[2]) => always ON (separator to fractions)
-  bool dp_s = true;
-
-  // Fraction rightmost dot (d[0]) => slewing fast blink (optional)
-  bool dp_f = slewing ? blink_4hz() : false;
+   // --- final dot policy via time_core getters ---
+  const bool gps_time_seen   = timecore_gps_time_seen();
+  const bool gps_utc_known   = timecore_gps_utc_known();
+  const bool gps_pps_locked  = timecore_gps_pps_locked();
+  const bool rtc_sqw_active  = timecore_rtc_sqw_active();
+  const bool freerun_active  = timecore_freerun_active();
+  const bool dp_left  = (gps_time_seen && !gps_utc_known) ? blink_4hz() : false; // D7
+  const bool dp_right = slewing ? blink_4hz() : false;                            // D0
+  const bool dp_h = gps_pps_locked ? true : blink_1hz();  // HH: PPS locked -> solid
+  const bool dp_m = rtc_sqw_active ? true : blink_1hz();  // MM: SQW -> solid
+  const bool dp_s = freerun_active ? true : blink_1hz();  // SS: Free-run -> solid
 
   // --- assemble digits (d[0]=rightmost ... d[7]=leftmost) ---
   uint8_t d[8];
 
-  // Fractions (two rightmost). d[0] carries slewing DP.
-  d[0] = segEncode(f01, dp_f);
+
+  // Fractions (two rightmost). d[0] carries rightmost DP (slewing)
+  d[0] = segEncode(f01, dp_right);
+
   d[1] = segEncode(f10, false);
 
   // Seconds (S10, S01). S01 carries SS.ff separator (always ON).
@@ -148,12 +144,13 @@ void maxdisp::showTime(const DisplayTime& dt, FracMode mode, bool slewing) {
   d[4] = segEncode(M % 10, dp_m);
   d[5] = segEncode(M / 10, false);
 
-  // Hours (H10, H01). H01 carries HH.MM separator (GPS status).
+
+  // Hours (H10, H01). Leftmost DP on D7 shows cold-start when needed
   d[6] = segEncode(H % 10, dp_h);
-  d[7] = segEncode(H / 10, false);   // leftmost DP unused (OFF)
+  d[7] = segEncode(H / 10, dp_left);
 
   // --- push to the display ---
-  DSP_SPI.beginTransaction(SPISettings(5'000'000, MSBFIRST, SPI_MODE0));
+  DSP_SPI.beginTransaction(SPISettings(10'000'000, MSBFIRST, SPI_MODE0));  // 10MHz
   print8_delta(d);
   DSP_SPI.endTransaction();
 
