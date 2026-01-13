@@ -32,6 +32,13 @@ namespace {
     if (dp) s |= 0x80;                  // add decimal point
     return s;
   }
+  
+  static uint8_t segLetter(char ch) {
+    switch (ch) {
+      case 'A': return 0b01110111; // A (A/G segments with middle)
+      default:  return 0;
+    }
+  }
 
   // Delta buffer to avoid rewriting unchanged digits
   static uint8_t prev_[8];
@@ -85,13 +92,20 @@ void maxdisp::begin() {
   wr(0x0A, 0x04); // INTENSITY   = default
   wr(0x0B, 0x07); // SCANLIMIT   = all 8 digits
 
-  // Clear all digits (blank = 0x0F in no-decode mode)
-  for (uint8_t d = 1; d <= 8; ++d) wr(d, 0x0F);
+  // Clear all digits (blank = 0x0F in no-decode mode),  If you want a true blank, use 0x00
+  for (uint8_t d = 1; d <= 8; ++d) wr(d, 0x00);
 
   // Reset delta buffer so first frame fully updates
   for (uint8_t i=0; i<8; ++i) prev_[i] = 0xFF;
   prev_init_ = true;
 
+  DSP_SPI.endTransaction();
+}
+
+void maxdisp::showMarkerA() {
+  uint8_t d[8] = {0,0,0,0,0,0, segLetter('A'), 0}; // D7 leftmost holds 'A'
+  DSP_SPI.beginTransaction(SPISettings(10'000'000, MSBFIRST, SPI_MODE0));
+  print8_delta(d);
   DSP_SPI.endTransaction();
 }
 

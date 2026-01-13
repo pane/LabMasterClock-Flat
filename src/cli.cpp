@@ -12,6 +12,7 @@
 #include "rtc_tools.h"
 
 static String s_line;
+static bool s_cli_echo = false;  // default OFF; toggle via a CLI cmd
 
 void cli_begin() {
   Serial.println();                      // leading blank
@@ -38,6 +39,7 @@ static void print_help() {
   Serial.println(F(" rtc set-on-pps YYYY-MM-DD HH:MM:SS"));
   Serial.println(F(" dut drift start|stop|status|csv on|off"));
   Serial.println(F(" sys status"));
+  Serial.println(F(" echo on|off"));
 }
 
 static void handle_cmd(const String& c) {
@@ -77,6 +79,17 @@ if (c.startsWith("source ")) {
     else Serial.println(F("[RTC] aging write failed"));
     return;
   }
+  
+ if (c == "rtc auto aging start") {
+   rtc_tools::auto_aging_start();
+   Serial.println(F("[RTC] auto-aging started (clock/display suspended)"));
+   return;
+ }
+ if (c == "rtc auto aging stop") {
+   rtc_tools::auto_aging_stop();
+   Serial.println(F("[RTC] auto-aging stopped (clock/display restored)"));
+   return;
+ }
 
   if (c.startsWith("diag ")) {
     bool on = c.endsWith("on");
@@ -84,6 +97,20 @@ if (c.startsWith("source ")) {
     Serial.printf("[CMD] diag -> %s\n", on?"on":"off");
     return;
   }
+
+
+  // cli.cpp — inside handle_cmd(const String& c)
+  if (c == "echo on") {
+    s_cli_echo = true;
+    Serial.println(F("[CLI] echo=on"));
+    return;
+  }
+  if (c == "echo off") {
+    s_cli_echo = false;
+    Serial.println(F("[CLI] echo=off"));
+    return;
+  }
+
 
   if (c.startsWith("nmea window ")) {
     int sp = c.indexOf(' ', 12);
@@ -130,7 +157,7 @@ void cli_task() {
     char ch = (char)Serial.read();
 
     // (TEMP) Echo so you can see what arrives
-    Serial.write(ch);
+    if (s_cli_echo) Serial.write(ch);  // echo only when requested
 
     // Record timing for optional idle flush
     last_rx_ms = millis();

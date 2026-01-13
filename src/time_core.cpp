@@ -12,6 +12,14 @@ static bool g_have_edge = false;
 static DiscSource g_last_src = DiscSource::None;
 static uint32_t   g_last_pps_ms = 0;
 static uint32_t   g_last_sqw_ms = 0;
+static bool     g_arm_set_epoch = false;
+static uint64_t g_arm_epoch_sec = 0;
+
+void timecore_arm_set_epoch_on_next_pps(uint64_t utc_sec) {
+  g_arm_epoch_sec = utc_sec;
+  g_arm_set_epoch = true;
+}
+
 
 static int32_t clamp_i32(int32_t v, int32_t lo, int32_t hi) {
   if (v < lo) return lo;
@@ -93,6 +101,15 @@ bool timecore_freerun_active() {
 
 void timecore_tick_on_edge(DiscSource src, uint32_t edge_us) {
   g_last_src = src;
+    // existing: record last src/times
+  if (src == DiscSource::PPS && g_arm_set_epoch) {
+    g_mt.sec   = g_arm_epoch_sec - 1 ;   // substract 1 for latter adding, snap epoch exactly on PPS boundary
+    g_mt.sub_us = 0;
+    g_mt.valid  = true;
+    g_accum_us  = 0;
+    g_arm_set_epoch = false;
+  }
+
   if (src == DiscSource::PPS) g_last_pps_ms = millis();
   if (src == DiscSource::SQW) g_last_sqw_ms = millis();
   g_have_edge = true;

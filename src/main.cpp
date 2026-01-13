@@ -20,6 +20,12 @@
 #include "nmea_ctrl.h"
 #include "dut_pps.h"
 #include "ui_menu.h"
+#include "ppsout.h"
+
+
+static uint32_t refresh_count = 0;
+static uint32_t refresh_window_ms = 0;
+
 
 static void printRtc(const RtcTime& t) {
   logbuf::pushf("[RTC] %04u-%02u-%02u %02u:%02u:%02u\r\n",
@@ -43,7 +49,7 @@ void setup() {
   Serial.begin(115200);
   Serial.ignoreFlowControl(true);
   delay(5000);
-  Serial.println("This is the Lab Master Clock v13");
+  Serial.println("This is the Lab Master Clock correcting for Auto Aging");
   cli_begin();
   unsigned long t0 = millis();
   while (!Serial && (millis() - t0) < 1500) {}
@@ -127,8 +133,16 @@ void loop() {
   }
 
   // Flush logs
-  logbuf::flushSerial(Serial);
+  // logbuf::flushSerial(Serial);
+  
+  static uint32_t last_flush_ms = 0;
+  if (millis() - last_flush_ms >= 20) {    // throttle flush
+      last_flush_ms = millis();
+      logbuf::flushSerial(Serial);
+  }
 
+
+  // ppsout_poll();
   tick_poll();     // updates LED and prints exact-tick status safely
   
   // --- NMEA read (lightweight) ---
@@ -144,24 +158,27 @@ void loop() {
         if (startsWith(nbuf, "$GPRMC") || startsWith(nbuf, "$GNRMC") ||
             startsWith(nbuf, "$GPZDA") || startsWith(nbuf, "$GNZDA")) {
        
-          serial_now_prefix();
-          Serial.print("[NMEA] "); Serial.println(nbuf);
+          static bool nmea_echo = false; // toggle via CLI if you want
+            if (nmea_echo) {
+              serial_now_prefix();
+              Serial.print("[NMEA] "); Serial.println(nbuf);
+            }
 
           uint64_t unixs;
           if (nmea_to_unix(nbuf, unixs)) {
-            // Age of last successful GPS time parse
-            last_nmea_ms = millis();  // <-- update age marker on success
-            timecore_set_epoch(unixs, false);  // slew or rebase inside core
-            logbuf::pushf("[GPS] epoch set to %llu\r\n", (unsigned long long)unixs);
+            // mark NMEA time reception for age/diagnostics
+            last_nmea_ms = millis();
+            // arm precise epoch set on the next PPS if PPS is locked and UTC known
+            if (timecore_gps_pps_locked() && timecore_gps_utc_known()) {
+              timecore_arm_set_epoch_on_next_pps(unixs);
+              logbuf::pushf("[GPS] armed epoch=%llu on next PPS\r\n",
+                            (unsigned long long)unixs);
+            } else {
+              logbuf::push("[GPS] UTC not yet confirmed or PPS not locked; defer epoch\n");
+            }
+            // optional: force redraw (harmless if time hasn't changed yet)
+            maxdisp::force_full_refresh();
 
-            serial_now_prefix();
-            Serial.print("[GPS] epoch applied: ");
-            Serial.println((unsigned long long)unixs);
-
-            
-            // Force a full display redraw after any epoch change
-            maxdisp::force_full_refresh();  // helper we add below
-          }
         }
       }    
     } else if (c >= ' ' && c <= '~') {
@@ -191,16 +208,30 @@ void loop() {
   static uint32_t last_disp = 0;
   if (millis() - last_disp >= (g_frac==FracMode::TENTHS ? 100 : 50)) {
     last_disp = millis();
-    DisplayTime dt;
-    timecore_get_display_time(dt, g_frac); 
-    maxdisp::showTime(dt, g_frac, timecore_is_slewing());
+    if (rtc_tools::is_auto_aging_active()) {
+      // Show a simple 'A' on the leftmost digit, blank others
+      maxdisp::showMarkerA();   // helper: renders 'A' on D7, blanks others
+    } else {
+      DisplayTime dt;
+      timecore_get_display_time(dt, g_frac);
+      maxdisp::showTime(dt, g_frac, timecore_is_slewing());
+     
+      //Diag
+      refresh_count++;
+      if (millis() - refresh_window_ms >= 1000) {
+          Serial.printf("[DIAG] display refresh/sec = %u\n", refresh_count);
+          refresh_window_ms = millis();
+          refresh_count = 0;
+      }
+
+    }
 
     DiscSource srcActive = modemgr_get_active();
     bool edge_driven = (srcActive != DiscSource::Free);
     bool slewing = timecore_is_slewing();
     // display_status_dp7::apply(edge_driven, slewing); changed for new dot policy
    }
-
+/*
   static uint32_t last_status = 0;
   if (millis() - last_status >= 1000) {
     last_status = millis();
@@ -229,8 +260,10 @@ void loop() {
   Serial.print(" nmea_age="); Serial.println(age); // -1 => none yet
   
   }
+ */
 
   // Background tasks
   timecore_background();
   cmd::poll();
+}
 }

@@ -1,10 +1,10 @@
-
 #include "mode_mgr.h"
 #include "pps.h"
 #include "sqw.h"
 #include "logbuf.h"
 #include "tick.h"
 #include "ppsout.h"
+#include "rtc_tools.h"
 
 // Configurable timeouts; preferred values: PPS=3000ms, SQW=2000ms
 #ifndef PPS_TIMEOUT_MS
@@ -57,10 +57,15 @@ void modemgr_poll() {
     last_pps_ms = millis();
     if (g_mode==DiscMode::FORCE_PPS || g_mode==DiscMode::AUTO) {
       set_active(DiscSource::PPS);
+      if (rtc_tools::is_auto_aging_active()) {
+        // In AutoAging mode, do not advance LMC time; just consume/log edges if needed.
+        return;
+      }
       timecore_tick_on_edge(DiscSource::PPS, t_us);          
       tick_signal(t_us);  // // LED 150 ms pulse @ our authoritative tick
       // Optionally: also trigger PPS output here if you prefer strict sync:
-      ppsout_onTick();   // PPS OUT on GPIO7
+      // ppsout_onTick();   // PPS OUT on GPIO7
+      ppsout_onTick(t_us);
       logbuf::pushf("[PPS] seq=%lu t_us=%lu\r\n",
         (unsigned long)seq, (unsigned long)t_us);
       return; // 1Hz; no need to also process SQW same loop
@@ -80,9 +85,14 @@ void modemgr_poll() {
       bool pps_ok = (millis() - last_pps_ms) < PPS_TIMEOUT_MS;
       if (g_mode==DiscMode::FORCE_SQW || !pps_ok) {
         set_active(DiscSource::SQW);
+        if (rtc_tools::is_auto_aging_active()) {
+          // In AutoAging mode, do not advance LMC time; just consume/log edges if needed.
+          return;
+        }
         timecore_tick_on_edge(DiscSource::SQW, t_us);
         tick_signal(t_us);       // LED pulse @ RTC SQW tick when PPS is absent
-        ppsout_onTick();   // PPS OUT on GPIO7
+        // ppsout_onTick();   // PPS OUT on GPIO7
+        ppsout_onTick(t_us);
         logbuf::pushf("[SQW] seq=%lu t_us=%lu\r\n",
           (unsigned long)seq, (unsigned long)t_us);
         return;

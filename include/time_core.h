@@ -24,6 +24,10 @@ void timecore_add_phase_error(int32_t phi_us); // A += phi
 void timecore_tick_on_edge(DiscSource src, uint32_t edge_us); // increment second, apply slew
 void timecore_background();
 
+// Arm setting the epoch on the next PPS edge (for precise UTC alignment).
+void timecore_arm_set_epoch_on_next_pps(uint64_t utc_sec);
+
+
 // For display (fractions)
 struct DisplayTime {
   uint64_t sec;
